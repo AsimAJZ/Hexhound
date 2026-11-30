@@ -1,6 +1,6 @@
 # HexHound
 
-HexHound is a static risk analyzer. It inspects untrusted files without executing them and reports conditions that raise risk. It does not declare that a file is malware.
+HexHound is a static risk analyzer. It helps the operator assess the potential risk of interacting with a scanned file. Structural validity is evidence, not a safety verdict: a valid file is not automatically safe, and a malformed file is not automatically malicious or harmless. HexHound does not declare that a file is malware.
 
 ## Language
 
@@ -13,8 +13,8 @@ The untrusted bytes HexHound inspects. Choosing the path is the operator’s act
 _Avoid_: sample, specimen, input, artifact, payload
 
 **Static analysis**:
-Inspection of a scanned file’s bytes without executing them, without following URLs found in them, and without making network requests because of them.
-_Avoid_: sandbox, detonation, dynamic analysis, AV engine
+Inspection of a scanned file’s bytes without executing them, without opening or fetching URLs found in them, and without making network requests because of them. URL reputation or other network lookups are not static analysis.
+_Avoid_: sandbox, detonation, dynamic analysis, AV engine, automatic URL open
 
 **Scan**:
 One operator-initiated static analysis of a chosen directory tree. Each ordinary filesystem file in that tree is a scanned file. A scan does not unpack archives and does not follow symlinks.

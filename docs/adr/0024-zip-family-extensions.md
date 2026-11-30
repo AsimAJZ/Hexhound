@@ -1,0 +1,3 @@
+# ZIP magic agrees with zip-family extensions
+
+Prefix ZIP magic is compatible with `.zip`, `.docx`, `.xlsx`, `.pptx`, and `.jar`. HexHound must not emit an extension-versus-magic conflict Indicator only because one of those extensions has ZIP container magic. It should emit a conflict Indicator when the extension claims a different format family (for example `.png` with ZIP magic, or `.exe` with a PNG signature). This is identification only: no ZIP unpack and no Office parser in this phase.
