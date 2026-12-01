@@ -2,75 +2,83 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
-	"path/filepath"
+	"strings"
+
+	"github.com/AsimAJZ/hexhound/internal/engine"
+	"github.com/AsimAJZ/hexhound/internal/scan"
 )
 
-func scanner(dir string) error {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return fmt.Errorf("reading directory %s: %w", dir, err)
-	}
-
-	for _, entry := range entries {
-		filePath := filepath.Join(dir, entry.Name())
-
-		if entry.IsDir() {
-			err := scanner(filePath)
-			if err != nil {
-				fmt.Println("Directory warning:", err)
-			}
-			continue
-		}
-
-		pack, err := fileSniff(filePath)
-		if err != nil {
-			fmt.Println("Detection warning: ", err)
-			continue
-		}
-
-		err = detectFormat(&pack)
-		if err != nil {
-			fmt.Println("Detection failed: ", err)
-		}
-
-		status := packVerifier(&pack)
-
-		fmt.Printf(
-			"File: %-35s Size: %-10d Extension: %-8s Detected: %-8s Result: %s\n",
-			filePath,
-			pack.FileSize,
-			pack.ext,
-			pack.detectedFormat,
-			status,
-		)
-		ihdrReport, err := IhdrCheck(&pack)
-		if err != nil {
-			return err
-		}
-
-		fmt.Println("IHDR Report")
-		for i, r := range ihdrReport.Checks {
-			fmt.Println(i, " - ", r)
-		}
-
-		idatReport, err := IDATcheck(&pack, &ihdrReport)
-		if err != nil {
-			return err
-		}
-
-		fmt.Println("IDAT Report")
-		for i, r := range idatReport {
-			fmt.Println(i, " - ", r.Checks)
-		}
-
-	}
-	return nil
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func main() {
-	err := scanner("malformed_pngs")
-	if err != nil {
-		fmt.Println("Scanner error:", err)
+func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
+		fmt.Fprintln(stderr, "Usage: hexhound <directory>")
+		return 2
 	}
+
+	targetDir := args[0]
+	res, err := engine.Scan(targetDir)
+	if err != nil {
+		fmt.Fprintf(stderr, "Scan error: %v\n", err)
+		return 1
+	}
+
+	printScanResult(stdout, targetDir, res)
+	return 0
+}
+
+func printScanResult(w io.Writer, targetDir string, res scan.ScanResult) {
+	fmt.Fprintf(w, "HexHound Static Risk Scan\n")
+	fmt.Fprintf(w, "Target: %s\n", targetDir)
+	fmt.Fprintf(w, "In-scope methods: hint layer (extension + prefix magic), PNG analyzer (including Adam7)\n\n")
+
+	for _, f := range res.Files {
+		fmt.Fprintf(w, "File: %s (%d bytes)\n", f.Path, f.Size)
+		fmt.Fprintf(w, "  Hypotheses: %s\n", formatHypotheses(f.Hypotheses))
+		if f.Status == scan.StatusIncomplete {
+			fmt.Fprintf(w, "  Status:     %s (%s)\n", f.Status, f.StatusReason)
+		} else {
+			fmt.Fprintf(w, "  Status:     %s\n", f.Status)
+		}
+		fmt.Fprintf(w, "  Rating:     %s\n", f.Rating)
+
+		if len(f.Findings) == 0 {
+			fmt.Fprintf(w, "  Findings:   none under current in-scope methods (empty findings do not prove absence of risk)\n")
+		} else {
+			fmt.Fprintf(w, "  Findings (%d):\n", len(f.Findings))
+			for _, finding := range f.Findings {
+				fmt.Fprintf(w, "    - [%s | %s | %s] %s\n", finding.Kind, finding.Rule, finding.Code, finding.Explanation)
+			}
+		}
+		fmt.Fprintln(w)
+	}
+
+	if len(res.Skipped) > 0 {
+		fmt.Fprintf(w, "Skipped Entries (%d):\n", len(res.Skipped))
+		for _, s := range res.Skipped {
+			fmt.Fprintf(w, "  - %s: %s\n", s.Path, s.Reason)
+		}
+		fmt.Fprintln(w)
+	}
+
+	fmt.Fprintf(w, "Scan Summary\n")
+	fmt.Fprintf(w, "  Overall Risk Rating: %s\n", res.OverallRating)
+	fmt.Fprintf(w, "  Scanned Files:       %d\n", len(res.Files))
+	fmt.Fprintf(w, "  Skipped Entries:     %d\n", len(res.Skipped))
+	fmt.Fprintf(w, "  Incomplete Analyses: %d\n", res.IncompleteCount)
+}
+
+func formatHypotheses(hyps []scan.FormatHypothesis) string {
+	if len(hyps) == 0 {
+		return "none"
+	}
+	parts := make([]string, len(hyps))
+	for i, h := range hyps {
+		parts[i] = fmt.Sprintf("%s(%s)", h.Format, h.Source)
+	}
+	return strings.Join(parts, ", ")
 }

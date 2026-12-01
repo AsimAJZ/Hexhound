@@ -1,0 +1,142 @@
+package engine
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/AsimAJZ/hexhound/internal/format/png"
+	"github.com/AsimAJZ/hexhound/internal/hint"
+	"github.com/AsimAJZ/hexhound/internal/scan"
+)
+
+// Scan walks rootDir without following symlinks or opening non-regular files,
+// runs the hint layer on every regular file, dispatches implemented format
+// analyzers only when their format is hypothesized, and returns structured results.
+func Scan(rootDir string) (scan.ScanResult, error) {
+	var result scan.ScanResult
+
+	info, err := os.Lstat(rootDir)
+	if err != nil {
+		return result, fmt.Errorf("inspecting root path %q: %w", rootDir, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return result, fmt.Errorf("root path %q is a symlink; HexHound does not follow symlinks", rootDir)
+	}
+	if !info.IsDir() {
+		return result, fmt.Errorf("root path %q is not a directory", rootDir)
+	}
+
+	walkDir(rootDir, &result)
+	result.OverallRating = scan.OverallRating(result.Files)
+	return result, nil
+}
+
+func walkDir(dir string, result *scan.ScanResult) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		result.Skipped = append(result.Skipped, scan.SkippedEntry{
+			Path:   dir,
+			Reason: fmt.Sprintf("unreadable directory: %v", err),
+		})
+		return
+	}
+
+	for _, entry := range entries {
+		entryPath := filepath.Join(dir, entry.Name())
+
+		info, err := os.Lstat(entryPath)
+		if err != nil {
+			result.Skipped = append(result.Skipped, scan.SkippedEntry{
+				Path:   entryPath,
+				Reason: fmt.Sprintf("unable to stat entry: %v", err),
+			})
+			continue
+		}
+
+		mode := info.Mode()
+		if mode&os.ModeSymlink != 0 {
+			result.Skipped = append(result.Skipped, scan.SkippedEntry{
+				Path:   entryPath,
+				Reason: "symlink (HexHound does not follow symlinks)",
+			})
+			continue
+		}
+
+		if info.IsDir() {
+			walkDir(entryPath, result)
+			continue
+		}
+
+		if !mode.IsRegular() {
+			result.Skipped = append(result.Skipped, scan.SkippedEntry{
+				Path:   entryPath,
+				Reason: fmt.Sprintf("non-regular file (%s)", describeNonRegularMode(mode)),
+			})
+			continue
+		}
+
+		fileRes := scanFile(entryPath)
+		result.Files = append(result.Files, fileRes)
+		if fileRes.Status == scan.StatusIncomplete {
+			result.IncompleteCount++
+		}
+	}
+}
+
+func scanFile(path string) scan.FileResult {
+	res := scan.FileResult{
+		Path:   path,
+		Status: scan.StatusComplete,
+	}
+
+	hintRes, err := hint.SniffFile(path)
+	if err != nil {
+		res.Status = scan.StatusIncomplete
+		res.StatusReason = fmt.Sprintf("reading file prefix: %v", err)
+		res.Rating = scan.FileRating(res.Findings)
+		return res
+	}
+
+	res.Size = hintRes.Size
+	res.Hypotheses = hintRes.Hypotheses
+	res.Findings = append(res.Findings, hintRes.Findings...)
+
+	if hasHypothesis(res.Hypotheses, scan.FormatPNG) {
+		pngRes := png.AnalyzeFile(path)
+		res.Findings = append(res.Findings, pngRes.Findings...)
+		if pngRes.Status == scan.StatusIncomplete {
+			res.Status = scan.StatusIncomplete
+			res.StatusReason = pngRes.StatusReason
+		}
+	}
+
+	res.Rating = scan.FileRating(res.Findings)
+	return res
+}
+
+func hasHypothesis(hyps []scan.FormatHypothesis, format scan.FormatID) bool {
+	for _, h := range hyps {
+		if h.Format == format {
+			return true
+		}
+	}
+	return false
+}
+
+func describeNonRegularMode(mode os.FileMode) string {
+	switch {
+	case mode&os.ModeNamedPipe != 0:
+		return "named pipe / FIFO"
+	case mode&os.ModeSocket != 0:
+		return "socket"
+	case mode&os.ModeCharDevice != 0:
+		return "character device"
+	case mode&os.ModeDevice != 0:
+		return "device"
+	case mode&os.ModeIrregular != 0:
+		return "irregular file"
+	default:
+		return "special entry"
+	}
+}
