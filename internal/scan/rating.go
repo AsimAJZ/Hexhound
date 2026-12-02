@@ -22,7 +22,11 @@ func ratingForFinding(f Finding) RiskRating {
 	if f.Kind != FindingKindIndicator {
 		return RatingLow
 	}
-	if f.Code == "png.metadata_url" {
+	switch f.Code {
+	case "png.metadata_url",
+		"zip.encrypted_entries",
+		"zip.ooxml_embedded_object",
+		"zip.multidisk_unsupported":
 		return RatingMedium
 	}
 	switch f.Rule {

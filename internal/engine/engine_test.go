@@ -1,6 +1,7 @@
 package engine
 
 import (
+	stdzip "archive/zip"
 	"bytes"
 	"image"
 	"image/color"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/AsimAJZ/hexhound/internal/format/png"
+	"github.com/AsimAJZ/hexhound/internal/format/zip"
 	"github.com/AsimAJZ/hexhound/internal/hint"
 	"github.com/AsimAJZ/hexhound/internal/scan"
 )
@@ -20,6 +22,28 @@ func makeValidPNGBytes(t *testing.T) []byte {
 	img.SetNRGBA(1, 2, color.NRGBA{R: 100, G: 150, B: 200, A: 255})
 	var buf bytes.Buffer
 	if err := stdpng.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func makeValidDOCXBytes(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := stdzip.NewWriter(&buf)
+	for name, content := range map[string]string{
+		"[Content_Types].xml": "<Types/>",
+		"word/document.xml":   "<w:document/>",
+	} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
@@ -65,8 +89,8 @@ func TestScanMixedDirectoryAndHostileSibling(t *testing.T) {
 	write(filepath.Join(root, "broken.png"), []byte{137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 1})
 	// 3. Spoofed .png containing PE magic (triggers cross-family conflict + PNG signature violation)
 	write(filepath.Join(root, "spoofed.png"), []byte("MZthis-is-not-a-png"))
-	// 4. .docx with ZIP magic (agreement; no conflict and PNG analyzer must NOT run)
-	write(filepath.Join(subDir, "report.docx"), []byte{80, 75, 3, 4, 0, 0, 0, 0})
+	// 4. Valid .docx container (ZIP magic + required OOXML members -> Low / 0 findings)
+	write(filepath.Join(subDir, "report.docx"), makeValidDOCXBytes(t))
 	// 5. Plain text file (no hypotheses; PNG analyzer must NOT run)
 	write(filepath.Join(subDir, "notes.txt"), []byte("just plain text"))
 	// 6. Valid PNG placed after broken.png alphabetically to prove walk continued
@@ -172,5 +196,40 @@ func TestScanRejectsInvalidRoot(t *testing.T) {
 	}
 	if _, err := Scan(filePath); err == nil {
 		t.Fatal("expected error when root path is a regular file instead of a directory")
+	}
+}
+
+func TestScanDispatchesZIPAndDetectsSpoofedDOCX(t *testing.T) {
+	root := t.TempDir()
+
+	// Build a valid ZIP archive lacking OOXML members, disguised as a .docx.
+	var buf bytes.Buffer
+	zw := stdzip.NewWriter(&buf)
+	w, err := zw.Create("payload.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("not-a-word-doc")); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "invoice.docx"), buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Scan(root)
+	if err != nil {
+		t.Fatalf("Scan() error = %v", err)
+	}
+	if res.OverallRating != scan.RatingHigh {
+		t.Fatalf("OverallRating = %s, want high", res.OverallRating)
+	}
+
+	doc := findFileResult(t, res.Files, "invoice.docx")
+	if !hasCode(doc.Findings, zip.CodeSubtypeMismatch) {
+		t.Fatalf("invoice.docx findings = %+v, want %s", doc.Findings, zip.CodeSubtypeMismatch)
 	}
 }
