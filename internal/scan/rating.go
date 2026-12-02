@@ -22,6 +22,9 @@ func ratingForFinding(f Finding) RiskRating {
 	if f.Kind != FindingKindIndicator {
 		return RatingLow
 	}
+	if f.Code == "png.metadata_url" {
+		return RatingMedium
+	}
 	switch f.Rule {
 	case RuleHexHoundPolicy:
 		return RatingHigh

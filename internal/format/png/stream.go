@@ -357,6 +357,16 @@ func InspectStream(r io.ReadSeeker, fileSize int64) StreamResult {
 			res.Findings = append(res.Findings, trnsFindings...)
 			seenTRNS = true
 
+		case "tEXt", "zTXt", "iTXt", "eXIf":
+			metaOut, metaErr := inspectMetadataChunk(r, chunkTypeBytes, chunkLen, scratch)
+			if metaErr != nil {
+				return incompleteStream(res, fmt.Sprintf("inspecting %s metadata chunk: %v", chunkType, metaErr))
+			}
+			res.Findings = append(res.Findings, metaOut.findings...)
+			if metaOut.incomplete {
+				return incompleteStream(res, metaOut.incompleteReason)
+			}
+
 		case "IDAT":
 			if idatEnded {
 				res.Findings = append(res.Findings, specFinding(

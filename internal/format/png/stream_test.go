@@ -99,7 +99,7 @@ func TestInspectStreamValidCases(t *testing.T) {
 			data: buildPNG(
 				makeChunk("IHDR", makeIHDRData(4, 4, 4, 0, 0, 0, 0)),
 				makeChunk("tRNS", []byte{0x00, 0x0F}),
-				makeChunk("tEXt", bytes.Repeat([]byte("A"), 100*1024)),
+				makeChunk("tEXt", append([]byte("Comment\x00"), bytes.Repeat([]byte("A"), 100*1024)...)),
 				makeChunk("IDAT", []byte{9, 9}),
 				makeChunk("IEND", nil),
 			),
