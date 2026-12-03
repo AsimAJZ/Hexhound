@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"image"
 	"image/color"
+	stdjpeg "image/jpeg"
 	stdpng "image/png"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/AsimAJZ/hexhound/internal/format/jpeg"
 	"github.com/AsimAJZ/hexhound/internal/format/png"
 	"github.com/AsimAJZ/hexhound/internal/format/zip"
 	"github.com/AsimAJZ/hexhound/internal/hint"
@@ -44,6 +46,21 @@ func makeValidDOCXBytes(t *testing.T) []byte {
 		}
 	}
 	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func makeValidJPEGBytes(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	for y := 0; y < 4; y++ {
+		for x := 0; x < 4; x++ {
+			img.Set(x, y, color.RGBA{R: 100, G: 150, B: 200, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := stdjpeg.Encode(&buf, img, &stdjpeg.Options{Quality: 80}); err != nil {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
@@ -231,5 +248,28 @@ func TestScanDispatchesZIPAndDetectsSpoofedDOCX(t *testing.T) {
 	doc := findFileResult(t, res.Files, "invoice.docx")
 	if !hasCode(doc.Findings, zip.CodeSubtypeMismatch) {
 		t.Fatalf("invoice.docx findings = %+v, want %s", doc.Findings, zip.CodeSubtypeMismatch)
+	}
+}
+
+func TestScanDispatchesJPEGAndDetectsTrailingData(t *testing.T) {
+	root := t.TempDir()
+
+	// Append trailing payload bytes after a real JPEG's EOI marker.
+	withTrailing := append(makeValidJPEGBytes(t), []byte("HIDDEN_TRAILING_PAYLOAD")...)
+	if err := os.WriteFile(filepath.Join(root, "photo.jpg"), withTrailing, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Scan(root)
+	if err != nil {
+		t.Fatalf("Scan() error = %v", err)
+	}
+	if res.OverallRating != scan.RatingMedium {
+		t.Fatalf("OverallRating = %s, want medium", res.OverallRating)
+	}
+
+	photo := findFileResult(t, res.Files, "photo.jpg")
+	if !hasCode(photo.Findings, jpeg.CodeTrailingDataAfterEOI) {
+		t.Fatalf("photo.jpg findings = %+v, want %s", photo.Findings, jpeg.CodeTrailingDataAfterEOI)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/AsimAJZ/hexhound/internal/format/jpeg"
 	"github.com/AsimAJZ/hexhound/internal/format/png"
 	"github.com/AsimAJZ/hexhound/internal/format/zip"
 	"github.com/AsimAJZ/hexhound/internal/hint"
@@ -118,6 +119,15 @@ func scanFile(path string) scan.FileResult {
 		if zipRes.Status == scan.StatusIncomplete && res.Status != scan.StatusIncomplete {
 			res.Status = scan.StatusIncomplete
 			res.StatusReason = zipRes.StatusReason
+		}
+	}
+
+	if hasHypothesis(res.Hypotheses, scan.FormatJPEG) {
+		jpegRes := jpeg.AnalyzeFile(path)
+		res.Findings = append(res.Findings, jpegRes.Findings...)
+		if jpegRes.Status == scan.StatusIncomplete && res.Status != scan.StatusIncomplete {
+			res.Status = scan.StatusIncomplete
+			res.StatusReason = jpegRes.StatusReason
 		}
 	}
 

@@ -24,6 +24,7 @@ func ratingForFinding(f Finding) RiskRating {
 	}
 	switch f.Code {
 	case "png.metadata_url",
+		"jpeg.metadata_url",
 		"zip.encrypted_entries",
 		"zip.ooxml_embedded_object",
 		"zip.multidisk_unsupported":
