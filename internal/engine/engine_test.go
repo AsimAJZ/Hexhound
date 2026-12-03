@@ -3,6 +3,7 @@ package engine
 import (
 	stdzip "archive/zip"
 	"bytes"
+	"encoding/binary"
 	"image"
 	"image/color"
 	stdjpeg "image/jpeg"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/AsimAJZ/hexhound/internal/format/jpeg"
+	"github.com/AsimAJZ/hexhound/internal/format/pe"
 	"github.com/AsimAJZ/hexhound/internal/format/png"
 	"github.com/AsimAJZ/hexhound/internal/format/zip"
 	"github.com/AsimAJZ/hexhound/internal/hint"
@@ -64,6 +66,60 @@ func makeValidJPEGBytes(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+func makeValidPEBytes(rwx bool) []byte {
+	const (
+		eLfanew      = 0x80
+		optSize      = 240 // 112-byte PE32+ base + 16 * 8-byte data directories
+		optOffset    = eLfanew + 4 + 20
+		secTableOff  = optOffset + optSize // 0x188
+		headerAlign  = 0x200
+		rawSecOffset = 0x200
+		rawSecSize   = 0x200
+	)
+
+	buf := make([]byte, rawSecOffset+rawSecSize) // 1024 bytes, zero overlay
+
+	// DOS header
+	copy(buf[0:2], []byte{'M', 'Z'})
+	binary.LittleEndian.PutUint32(buf[60:64], eLfanew)
+
+	// PE\0\0 + COFF header
+	copy(buf[eLfanew:eLfanew+4], []byte{'P', 'E', 0, 0})
+	coff := buf[eLfanew+4 : eLfanew+24]
+	binary.LittleEndian.PutUint16(coff[0:2], 0x8664) // AMD64
+	binary.LittleEndian.PutUint16(coff[2:4], 1)      // 1 section
+	binary.LittleEndian.PutUint16(coff[16:18], optSize)
+	binary.LittleEndian.PutUint16(coff[18:20], 0x0002) // IMAGE_FILE_EXECUTABLE_IMAGE
+
+	// PE32+ Optional Header
+	opt := buf[optOffset : optOffset+optSize]
+	binary.LittleEndian.PutUint16(opt[0:2], 0x020B)
+	binary.LittleEndian.PutUint32(opt[16:20], 0x1000) // AddressOfEntryPoint
+	binary.LittleEndian.PutUint64(opt[24:32], 0x140000000)
+	binary.LittleEndian.PutUint32(opt[32:36], 0x1000)      // SectionAlignment
+	binary.LittleEndian.PutUint32(opt[36:40], headerAlign) // FileAlignment
+	binary.LittleEndian.PutUint32(opt[56:60], 0x2000)      // SizeOfImage
+	binary.LittleEndian.PutUint32(opt[60:64], headerAlign) // SizeOfHeaders
+	binary.LittleEndian.PutUint16(opt[68:70], 3)           // Windows CUI
+	binary.LittleEndian.PutUint32(opt[108:112], 16)        // NumberOfRvaAndSizes
+
+	// Single .text section
+	sec := buf[secTableOff : secTableOff+40]
+	copy(sec[0:8], []byte(".text"))
+	binary.LittleEndian.PutUint32(sec[8:12], rawSecSize)
+	binary.LittleEndian.PutUint32(sec[12:16], 0x1000)
+	binary.LittleEndian.PutUint32(sec[16:20], rawSecSize)
+	binary.LittleEndian.PutUint32(sec[20:24], rawSecOffset)
+
+	chars := uint32(0x60000020) // Read | Execute | Code
+	if rwx {
+		chars |= 0x80000000 // + Write (RWX)
+	}
+	binary.LittleEndian.PutUint32(sec[36:40], chars)
+
+	return buf
 }
 
 func findFileResult(t *testing.T, files []scan.FileResult, name string) scan.FileResult {
@@ -271,5 +327,26 @@ func TestScanDispatchesJPEGAndDetectsTrailingData(t *testing.T) {
 	photo := findFileResult(t, res.Files, "photo.jpg")
 	if !hasCode(photo.Findings, jpeg.CodeTrailingDataAfterEOI) {
 		t.Fatalf("photo.jpg findings = %+v, want %s", photo.Findings, jpeg.CodeTrailingDataAfterEOI)
+	}
+}
+
+func TestScanDispatchesPEAndDetectsRWX(t *testing.T) {
+	root := t.TempDir()
+
+	if err := os.WriteFile(filepath.Join(root, "packer.exe"), makeValidPEBytes(true), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Scan(root)
+	if err != nil {
+		t.Fatalf("Scan() error = %v", err)
+	}
+	if res.OverallRating != scan.RatingHigh {
+		t.Fatalf("OverallRating = %s, want high", res.OverallRating)
+	}
+
+	bin := findFileResult(t, res.Files, "packer.exe")
+	if !hasCode(bin.Findings, pe.CodeSectionRWX) {
+		t.Fatalf("packer.exe findings = %+v, want %s", bin.Findings, pe.CodeSectionRWX)
 	}
 }

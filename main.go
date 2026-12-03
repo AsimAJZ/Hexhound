@@ -34,7 +34,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 func printScanResult(w io.Writer, targetDir string, res scan.ScanResult) {
 	fmt.Fprintf(w, "HexHound Static Risk Scan\n")
 	fmt.Fprintf(w, "Target: %s\n", targetDir)
-	fmt.Fprintf(w, "In-scope methods: hint layer (extension + prefix magic), PNG analyzer (including Adam7 & metadata URLs), ZIP analyzer (EOCD/CD/LFH & OOXML/JAR subtypes), JPEG analyzer (marker stream, SOF/SOS & metadata URLs)\n\n")
+	fmt.Fprintf(w, "In-scope methods: hint layer (extension + prefix magic), PNG analyzer (including Adam7 & metadata URLs), ZIP analyzer (EOCD/CD/LFH & OOXML/JAR subtypes), JPEG analyzer (marker stream, SOF/SOS & metadata URLs), PE analyzer (headers, sections, entropy & overlays)\n\n")
 	for _, f := range res.Files {
 		fmt.Fprintf(w, "File: %s (%d bytes)\n", f.Path, f.Size)
 		fmt.Fprintf(w, "  Hypotheses: %s\n", formatHypotheses(f.Hypotheses))

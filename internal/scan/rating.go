@@ -27,7 +27,8 @@ func ratingForFinding(f Finding) RiskRating {
 		"jpeg.metadata_url",
 		"zip.encrypted_entries",
 		"zip.ooxml_embedded_object",
-		"zip.multidisk_unsupported":
+		"zip.multidisk_unsupported",
+		"pe.overlay_present":
 		return RatingMedium
 	}
 	switch f.Rule {
