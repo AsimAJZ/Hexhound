@@ -4,6 +4,7 @@ import (
 	stdzip "archive/zip"
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"image"
 	"image/color"
 	stdjpeg "image/jpeg"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/AsimAJZ/hexhound/internal/format/jpeg"
+	"github.com/AsimAJZ/hexhound/internal/format/pdf"
 	"github.com/AsimAJZ/hexhound/internal/format/pe"
 	"github.com/AsimAJZ/hexhound/internal/format/png"
 	"github.com/AsimAJZ/hexhound/internal/format/zip"
@@ -120,6 +122,13 @@ func makeValidPEBytes(rwx bool) []byte {
 	binary.LittleEndian.PutUint32(sec[36:40], chars)
 
 	return buf
+}
+
+func makeValidPDFBytes() []byte {
+	const body = "1 0 obj\n<< /Type /Catalog >>\nendobj\n"
+	xrefOff := len("%PDF-1.7\n") + len(body)
+	return []byte("%PDF-1.7\n" + body + "xref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 1 >>\nstartxref\n" +
+		string(rune('0'+xrefOff/10)) + string(rune('0'+xrefOff%10)) + "\n%%EOF\n")
 }
 
 func findFileResult(t *testing.T, files []scan.FileResult, name string) scan.FileResult {
@@ -348,5 +357,34 @@ func TestScanDispatchesPEAndDetectsRWX(t *testing.T) {
 	bin := findFileResult(t, res.Files, "packer.exe")
 	if !hasCode(bin.Findings, pe.CodeSectionRWX) {
 		t.Fatalf("packer.exe findings = %+v, want %s", bin.Findings, pe.CodeSectionRWX)
+	}
+}
+
+func TestScanDispatchesPDFAndDetectsJavaScript(t *testing.T) {
+	root := t.TempDir()
+
+	body := "1 0 obj\n<< /OpenAction << /S /JavaScript /JS (app.alert(1)) >> >>\nendobj\n"
+	xrefOff := len("%PDF-1.7\n") + len(body)
+	hostilePDF := fmt.Appendf(
+		[]byte{},
+		"%%PDF-1.7\n%sxref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 1 >>\nstartxref\n%d\n%%%%EOF\n",
+		body, xrefOff,
+	)
+
+	if err := os.WriteFile(filepath.Join(root, "invoice.pdf"), hostilePDF, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Scan(root)
+	if err != nil {
+		t.Fatalf("Scan() error = %v", err)
+	}
+	if res.OverallRating != scan.RatingHigh {
+		t.Fatalf("OverallRating = %s, want high", res.OverallRating)
+	}
+
+	doc := findFileResult(t, res.Files, "invoice.pdf")
+	if !hasCode(doc.Findings, pdf.CodeJavaScript) {
+		t.Fatalf("invoice.pdf findings = %+v, want %s", doc.Findings, pdf.CodeJavaScript)
 	}
 }
