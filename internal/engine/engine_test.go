@@ -366,7 +366,7 @@ func TestScanDispatchesPDFAndDetectsJavaScript(t *testing.T) {
 	body := "1 0 obj\n<< /OpenAction << /S /JavaScript /JS (app.alert(1)) >> >>\nendobj\n"
 	xrefOff := len("%PDF-1.7\n") + len(body)
 	hostilePDF := fmt.Appendf(
-		[]byte{},
+		nil,
 		"%%PDF-1.7\n%sxref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 1 >>\nstartxref\n%d\n%%%%EOF\n",
 		body, xrefOff,
 	)
