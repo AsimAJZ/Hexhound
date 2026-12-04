@@ -24,11 +24,17 @@ func Scan(rootDir string) (scan.ScanResult, error) {
 	if err != nil {
 		return result, fmt.Errorf("inspecting root path %q: %w", rootDir, err)
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return result, fmt.Errorf("root path %q is a symlink; HexHound does not follow symlinks", rootDir)
+	if info.Mode().IsRegular() {
+		fileRes := scanFile(rootDir)
+		result.Files = append(result.Files, fileRes)
+		if fileRes.Status == scan.StatusIncomplete {
+			result.IncompleteCount++
+		}
+		result.OverallRating = scan.OverallRating(result.Files)
+		return result, nil
 	}
 	if !info.IsDir() {
-		return result, fmt.Errorf("root path %q is not a directory", rootDir)
+		return result, fmt.Errorf("target path %q must be a regular file or directory", rootDir)
 	}
 
 	walkDir(rootDir, &result)

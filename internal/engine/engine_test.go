@@ -271,14 +271,6 @@ func TestScanRejectsInvalidRoot(t *testing.T) {
 	if _, err := Scan(filepath.Join(t.TempDir(), "does-not-exist")); err == nil {
 		t.Fatal("expected error for non-existent root directory")
 	}
-
-	filePath := filepath.Join(t.TempDir(), "single.txt")
-	if err := os.WriteFile(filePath, []byte("hi"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Scan(filePath); err == nil {
-		t.Fatal("expected error when root path is a regular file instead of a directory")
-	}
 }
 
 func TestScanDispatchesZIPAndDetectsSpoofedDOCX(t *testing.T) {
@@ -386,5 +378,28 @@ func TestScanDispatchesPDFAndDetectsJavaScript(t *testing.T) {
 	doc := findFileResult(t, res.Files, "invoice.pdf")
 	if !hasCode(doc.Findings, pdf.CodeJavaScript) {
 		t.Fatalf("invoice.pdf findings = %+v, want %s", doc.Findings, pdf.CodeJavaScript)
+	}
+}
+
+func TestScanSingleFile(t *testing.T) {
+	root := t.TempDir()
+	filePath := filepath.Join(root, "packer.exe")
+
+	if err := os.WriteFile(filePath, makeValidPEBytes(true), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Scan(filePath)
+	if err != nil {
+		t.Fatalf("Scan(single file) error = %v", err)
+	}
+	if len(res.Files) != 1 {
+		t.Fatalf("len(res.Files) = %d, want 1", len(res.Files))
+	}
+	if res.OverallRating != scan.RatingHigh {
+		t.Fatalf("OverallRating = %s, want high", res.OverallRating)
+	}
+	if !hasCode(res.Files[0].Findings, pe.CodeSectionRWX) {
+		t.Fatalf("findings = %+v, want %s", res.Files[0].Findings, pe.CodeSectionRWX)
 	}
 }
