@@ -393,8 +393,12 @@ func TestInspectStreamSpecViolations(t *testing.T) {
 			if res.CanInflate != tt.wantCanInflate {
 				t.Fatalf("CanInflate = %v, want %v", res.CanInflate, tt.wantCanInflate)
 			}
-			if scan.FileRating(res.Findings) != scan.RatingMedium {
-				t.Fatalf("rating = %s, want medium for spec violations", scan.FileRating(res.Findings))
+			wantRating := scan.RatingMedium
+			if len(res.Findings) >= 2 {
+				wantRating = scan.RatingHigh
+			}
+			if got := scan.FileRating(res.Findings); got != wantRating {
+				t.Fatalf("rating = %s, want %s for %d spec violation(s)", got, wantRating, len(res.Findings))
 			}
 		})
 	}

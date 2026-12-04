@@ -12,9 +12,10 @@ import (
 )
 
 const (
-	secMemExecute uint32 = 0x20000000
-	secMemRead    uint32 = 0x40000000
-	secMemWrite   uint32 = 0x80000000
+	secMemDiscardable uint32 = 0x02000000
+	secMemExecute     uint32 = 0x20000000
+	secMemRead        uint32 = 0x40000000
+	secMemWrite       uint32 = 0x80000000
 )
 
 const (
@@ -146,7 +147,9 @@ func InspectSections(ra io.ReaderAt, fileSize int64, hdr Headers) SectionResult 
 		}
 
 		// 4. Stream Shannon entropy for valid raw sections >= MinSectionBytesForEntropy.
-		if sec.RawBoundsValid && uint64(sec.SizeOfRawData) >= MinSectionBytesForEntropy && !entropyBudgetHit {
+		// Skip non-executable discardable sections (e.g., compressed DWARF debug tables).
+		isDiscardableNonExec := sec.Characteristics&secMemDiscardable != 0 && sec.Characteristics&secMemExecute == 0
+		if !isDiscardableNonExec && sec.RawBoundsValid && uint64(sec.SizeOfRawData) >= MinSectionBytesForEntropy && !entropyBudgetHit {
 			toScan := int64(sec.SizeOfRawData)
 			if toScan > MaxEntropyScanPerSection {
 				toScan = MaxEntropyScanPerSection
