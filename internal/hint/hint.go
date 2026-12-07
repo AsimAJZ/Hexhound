@@ -21,6 +21,7 @@ var (
 	magicZIP  = []byte{80, 75, 3, 4}
 	magicPDF  = []byte{'%', 'P', 'D', 'F'}
 	magicPE   = []byte{'M', 'Z'}
+	magicOLE2 = []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}
 )
 
 // Result is prefix sniff plus hint-layer hypotheses and findings.
@@ -125,6 +126,8 @@ func familyFromExtension(ext string) (scan.FormatID, bool) {
 		return scan.FormatPDF, true
 	case ".exe", ".dll":
 		return scan.FormatPE, true
+	case ".doc", ".xls", ".ppt", ".dot", ".xlt", ".pps", ".msi", ".msg":
+		return scan.FormatOLE2, true
 	default:
 		return "", false
 	}
@@ -146,6 +149,9 @@ func familiesFromMagic(prefix []byte) []scan.FormatID {
 	}
 	if bytes.HasPrefix(prefix, magicPE) {
 		out = append(out, scan.FormatPE)
+	}
+	if bytes.HasPrefix(prefix, magicOLE2) {
+		out = append(out, scan.FormatOLE2)
 	}
 	return out
 }

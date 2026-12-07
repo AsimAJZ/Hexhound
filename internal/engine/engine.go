@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/AsimAJZ/hexhound/internal/format/jpeg"
+	"github.com/AsimAJZ/hexhound/internal/format/ole2"
 	"github.com/AsimAJZ/hexhound/internal/format/pdf"
 	"github.com/AsimAJZ/hexhound/internal/format/pe"
 	"github.com/AsimAJZ/hexhound/internal/format/png"
@@ -154,6 +155,15 @@ func scanFile(path string) scan.FileResult {
 		if pdfRes.Status == scan.StatusIncomplete && res.Status != scan.StatusIncomplete {
 			res.Status = scan.StatusIncomplete
 			res.StatusReason = pdfRes.StatusReason
+		}
+	}
+
+	if hasHypothesis(res.Hypotheses, scan.FormatOLE2) {
+		oleRes := ole2.AnalyzeFile(path)
+		res.Findings = append(res.Findings, oleRes.Findings...)
+		if oleRes.Status == scan.StatusIncomplete && res.Status != scan.StatusIncomplete {
+			res.Status = scan.StatusIncomplete
+			res.StatusReason = oleRes.StatusReason
 		}
 	}
 

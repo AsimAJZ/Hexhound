@@ -68,7 +68,8 @@ func weightForFinding(f Finding) int {
 		"zip.multidisk_unsupported",
 		"pe.overlay_present",
 		"pdf.encrypted",
-		"pdf.embedded_file":
+		"pdf.embedded_file",
+		"ole2.encrypted":
 		return 35
 	}
 

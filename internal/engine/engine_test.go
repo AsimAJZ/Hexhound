@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/AsimAJZ/hexhound/internal/format/jpeg"
+	"github.com/AsimAJZ/hexhound/internal/format/ole2"
 	"github.com/AsimAJZ/hexhound/internal/format/pdf"
 	"github.com/AsimAJZ/hexhound/internal/format/pe"
 	"github.com/AsimAJZ/hexhound/internal/format/png"
@@ -401,5 +402,82 @@ func TestScanSingleFile(t *testing.T) {
 	}
 	if !hasCode(res.Files[0].Findings, pe.CodeSectionRWX) {
 		t.Fatalf("findings = %+v, want %s", res.Files[0].Findings, pe.CodeSectionRWX)
+	}
+}
+
+func makeOLE2WithVBABytes() []byte {
+	const (
+		secSize    = 512
+		fatSect    = uint32(0xFFFFFFFD)
+		endOfChain = uint32(0xFFFFFFFE)
+		freeSect   = uint32(0xFFFFFFFF)
+	)
+
+	// Header (512B) + Sector 0 FAT (512B) + Sector 1 Directory (512B).
+	buf := make([]byte, 3*secSize)
+
+	// Header
+	copy(buf[0:8], []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1})
+	binary.LittleEndian.PutUint16(buf[24:26], 0x003E)
+	binary.LittleEndian.PutUint16(buf[26:28], 3)      // CFB v3
+	binary.LittleEndian.PutUint16(buf[28:30], 0xFFFE) // Little-endian
+	binary.LittleEndian.PutUint16(buf[30:32], 9)      // 512-byte sectors
+	binary.LittleEndian.PutUint16(buf[32:34], 6)      // 64-byte mini-sectors
+	binary.LittleEndian.PutUint32(buf[44:48], 1)      // NumFATSectors
+	binary.LittleEndian.PutUint32(buf[48:52], 1)      // FirstDirSector = sector 1
+	binary.LittleEndian.PutUint32(buf[56:60], 4096)   // MiniStreamCutoff
+	binary.LittleEndian.PutUint32(buf[60:64], endOfChain)
+	binary.LittleEndian.PutUint32(buf[68:72], endOfChain)
+	binary.LittleEndian.PutUint32(buf[76:80], 0) // HeaderDIFAT[0] = sector 0
+	for i := 1; i < 109; i++ {
+		off := 76 + i*4
+		binary.LittleEndian.PutUint32(buf[off:off+4], freeSect)
+	}
+
+	// Sector 0: FAT (offset 512)
+	for i := 0; i < secSize/4; i++ {
+		binary.LittleEndian.PutUint32(buf[secSize+i*4:secSize+(i+1)*4], freeSect)
+	}
+	binary.LittleEndian.PutUint32(buf[secSize:secSize+4], fatSect)
+	binary.LittleEndian.PutUint32(buf[secSize+4:secSize+8], endOfChain)
+
+	// Sector 1: Directory (offset 1024)
+	writeEntry := func(slot int, name string, objType byte) {
+		raw := buf[2*secSize+slot*128 : 2*secSize+(slot+1)*128]
+		for i := 0; i < len(name); i++ {
+			raw[i*2] = name[i]
+		}
+		binary.LittleEndian.PutUint16(raw[64:66], uint16((len(name)+1)*2))
+		raw[66] = objType
+		binary.LittleEndian.PutUint32(raw[68:72], freeSect)
+		binary.LittleEndian.PutUint32(raw[72:76], freeSect)
+		binary.LittleEndian.PutUint32(raw[76:80], freeSect)
+		binary.LittleEndian.PutUint32(raw[116:120], endOfChain)
+	}
+
+	writeEntry(0, "Root Entry", 0x05)
+	writeEntry(1, "VBA", 0x01)
+
+	return buf
+}
+
+func TestScanDispatchesOLE2AndDetectsVBAMacro(t *testing.T) {
+	root := t.TempDir()
+
+	if err := os.WriteFile(filepath.Join(root, "invoice.doc"), makeOLE2WithVBABytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Scan(root)
+	if err != nil {
+		t.Fatalf("Scan() error = %v", err)
+	}
+	if res.OverallRating != scan.RatingHigh {
+		t.Fatalf("OverallRating = %s, want high", res.OverallRating)
+	}
+
+	doc := findFileResult(t, res.Files, "invoice.doc")
+	if !hasCode(doc.Findings, ole2.CodeVBAMacro) {
+		t.Fatalf("invoice.doc findings = %+v, want %s", doc.Findings, ole2.CodeVBAMacro)
 	}
 }
