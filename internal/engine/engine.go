@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/AsimAJZ/hexhound/internal/format/elf"
 	"github.com/AsimAJZ/hexhound/internal/format/jpeg"
@@ -17,35 +18,64 @@ import (
 	"github.com/AsimAJZ/hexhound/internal/scan"
 )
 
-// Scan walks rootDir without following symlinks or opening non-regular files,
-// runs the hint layer on every regular file, dispatches implemented format
-// analyzers only when their format is hypothesized, and returns structured results.
-func Scan(rootDir string) (scan.ScanResult, error) {
-	var result scan.ScanResult
+// ScanOptions configures optional runtime hooks for ScanWithOptions.
+type ScanOptions struct {
+	// OnFileScanned, if non-nil, is called after each regular file finishes
+	// analysis with the 1-based scanned count and that file's result.
+	OnFileScanned func(done int, file scan.FileResult)
+}
 
-	info, err := os.Lstat(rootDir)
-	if err != nil {
-		return result, fmt.Errorf("inspecting root path %q: %w", rootDir, err)
+// Scan walks target (a single regular file or directory tree) without following
+// symlinks or opening non-regular files, runs the hint layer on every regular
+// file, dispatches implemented format analyzers only when hypothesized, and
+// returns structured results.
+func Scan(target string) (scan.ScanResult, error) {
+	return ScanWithOptions(target, ScanOptions{})
+}
+
+// ScanWithOptions behaves like Scan and invokes any callbacks set on opts.
+func ScanWithOptions(target string, opts ScanOptions) (scan.ScanResult, error) {
+	startedAt := time.Now().UTC()
+	result := scan.ScanResult{
+		SchemaVersion: scan.SchemaVersion,
+		Target:        target,
+		StartedAt:     startedAt,
+		Files:         []scan.FileResult{},
+		Skipped:       []scan.SkippedEntry{},
 	}
+
+	info, err := os.Lstat(target)
+	if err != nil {
+		return result, fmt.Errorf("inspecting target path %q: %w", target, err)
+	}
+
 	if info.Mode().IsRegular() {
-		fileRes := scanFile(rootDir)
+		fileRes := scanFile(target)
 		result.Files = append(result.Files, fileRes)
-		if fileRes.Status == scan.StatusIncomplete {
-			result.IncompleteCount++
+		if opts.OnFileScanned != nil {
+			opts.OnFileScanned(len(result.Files), fileRes)
 		}
-		result.OverallRating = scan.OverallRating(result.Files)
+		finalizeResult(&result, startedAt)
 		return result, nil
 	}
+
 	if !info.IsDir() {
-		return result, fmt.Errorf("target path %q must be a regular file or directory", rootDir)
+		return result, fmt.Errorf("target path %q must be a regular file or directory", target)
 	}
 
-	walkDir(rootDir, &result)
-	result.OverallRating = scan.OverallRating(result.Files)
+	walkDir(target, &result, opts)
+	finalizeResult(&result, startedAt)
 	return result, nil
 }
 
-func walkDir(dir string, result *scan.ScanResult) {
+func finalizeResult(result *scan.ScanResult, startedAt time.Time) {
+	result.DurationMs = time.Since(startedAt).Milliseconds()
+	result.Summary = scan.ComputeSummary(result.Files, result.Skipped)
+	result.IncompleteCount = result.Summary.IncompleteCount
+	result.OverallRating = scan.OverallRating(result.Files)
+}
+
+func walkDir(dir string, result *scan.ScanResult, opts ScanOptions) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		result.Skipped = append(result.Skipped, scan.SkippedEntry{
@@ -77,7 +107,7 @@ func walkDir(dir string, result *scan.ScanResult) {
 		}
 
 		if info.IsDir() {
-			walkDir(entryPath, result)
+			walkDir(entryPath, result, opts)
 			continue
 		}
 
@@ -91,16 +121,18 @@ func walkDir(dir string, result *scan.ScanResult) {
 
 		fileRes := scanFile(entryPath)
 		result.Files = append(result.Files, fileRes)
-		if fileRes.Status == scan.StatusIncomplete {
-			result.IncompleteCount++
+		if opts.OnFileScanned != nil {
+			opts.OnFileScanned(len(result.Files), fileRes)
 		}
 	}
 }
 
 func scanFile(path string) scan.FileResult {
 	res := scan.FileResult{
-		Path:   path,
-		Status: scan.StatusComplete,
+		Path:       path,
+		Hypotheses: []scan.FormatHypothesis{},
+		Findings:   []scan.Finding{},
+		Status:     scan.StatusComplete,
 	}
 
 	hintRes, err := hint.SniffFile(path)
@@ -112,7 +144,9 @@ func scanFile(path string) scan.FileResult {
 	}
 
 	res.Size = hintRes.Size
-	res.Hypotheses = hintRes.Hypotheses
+	if len(hintRes.Hypotheses) > 0 {
+		res.Hypotheses = hintRes.Hypotheses
+	}
 	res.Findings = append(res.Findings, hintRes.Findings...)
 
 	if hasHypothesis(res.Hypotheses, scan.FormatPNG) {

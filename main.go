@@ -1,13 +1,26 @@
 package main
 
 import (
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
 	"github.com/AsimAJZ/hexhound/internal/engine"
+	"github.com/AsimAJZ/hexhound/internal/report"
 	"github.com/AsimAJZ/hexhound/internal/scan"
+)
+
+// Version is the HexHound CLI version (overridable via -ldflags "-X main.Version=...").
+var Version = "0.1.0"
+
+const (
+	exitOK         = 0
+	exitError      = 1
+	exitIndicators = 2
+	exitIncomplete = 3
 )
 
 func main() {
@@ -15,69 +28,123 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
-		fmt.Fprintln(stderr, "Usage: hexhound <directory>")
-		return 2
+	fs := flag.NewFlagSet("hexhound", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	var (
+		formatFlag    string
+		minRatingFlag string
+		outPath       string
+		showProgress  bool
+		showVersion   bool
+	)
+
+	fs.StringVar(&formatFlag, "format", "text", "Output format: text or json")
+	fs.StringVar(&minRatingFlag, "min-rating", "low", "Minimum file rating to include: low, medium, high, or critical")
+	fs.StringVar(&outPath, "out", "", "Write report to file path instead of stdout")
+	fs.BoolVar(&showProgress, "progress", false, "Emit NDJSON scan progress events to stderr")
+	fs.BoolVar(&showVersion, "version", false, "Print HexHound version and exit")
+
+	fs.Usage = func() {
+		fmt.Fprintf(stderr, "Usage: hexhound [flags] <file-or-directory>\n\n")
+		fmt.Fprintf(stderr, "Flags:\n")
+		fs.PrintDefaults()
+		fmt.Fprintf(stderr, "\nExit Codes:\n")
+		fmt.Fprintf(stderr, "  0  Scan completed, overall rating low, no incomplete files\n")
+		fmt.Fprintf(stderr, "  1  Invalid arguments, startup error, or output error\n")
+		fmt.Fprintf(stderr, "  2  Scan completed with medium, high, or critical indicators\n")
+		fmt.Fprintf(stderr, "  3  Scan completed with low rating, but one or more files were incomplete\n")
 	}
 
-	targetDir := args[0]
-	res, err := engine.Scan(targetDir)
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return exitOK
+		}
+		return exitError
+	}
+
+	if showVersion {
+		fmt.Fprintf(stdout, "hexhound %s (schema %s)\n", Version, scan.SchemaVersion)
+		return exitOK
+	}
+
+	formatName := strings.ToLower(strings.TrimSpace(formatFlag))
+	if formatName != "text" && formatName != "json" {
+		fmt.Fprintf(stderr, "Invalid -format %q (expected text or json)\n", formatFlag)
+		return exitError
+	}
+
+	minRating, err := scan.ParseRiskRating(minRatingFlag)
+	if err != nil {
+		fmt.Fprintf(stderr, "Invalid -min-rating: %v\n", err)
+		return exitError
+	}
+
+	if fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" {
+		fs.Usage()
+		return exitError
+	}
+	target := fs.Arg(0)
+
+	var opts engine.ScanOptions
+	if showProgress {
+		opts.OnFileScanned = func(done int, file scan.FileResult) {
+			_ = report.WriteProgress(stderr, done, file)
+		}
+	}
+
+	res, err := engine.ScanWithOptions(target, opts)
 	if err != nil {
 		fmt.Fprintf(stderr, "Scan error: %v\n", err)
-		return 1
+		return exitError
 	}
 
-	printScanResult(stdout, targetDir, res)
-	return 0
+	displayRes := res
+	if minRating > scan.RatingLow {
+		displayRes = report.FilterByMinRating(res, minRating)
+	}
+
+	if err := writeReport(displayRes, formatName, outPath, stdout); err != nil {
+		fmt.Fprintf(stderr, "Output error: %v\n", err)
+		return exitError
+	}
+
+	return exitCodeForResult(res)
 }
 
-func printScanResult(w io.Writer, targetDir string, res scan.ScanResult) {
-	fmt.Fprintf(w, "HexHound Static Risk Scan\n")
-	fmt.Fprintf(w, "Target: %s\n", targetDir)
-	fmt.Fprintf(w, "In-scope methods: hint layer (extension + prefix magic), PNG analyzer (including Adam7 & metadata URLs), ZIP analyzer (EOCD/CD/LFH & OOXML/JAR subtypes), JPEG analyzer (marker stream, SOF/SOS & metadata URLs), PE analyzer (headers, sections, entropy & overlays), PDF analyzer (framing/xref & active-content keywords), OLE2/CFB analyzer (header/FAT/directory & Office macro/payload indicators), 7z analyzer (SignatureHeader CRCs, NextHeader metadata, bomb ratios & entry triage), ELF analyzer (headers, segments/sections, entropy & overlays)\n\n")
-	for _, f := range res.Files {
-		fmt.Fprintf(w, "File: %s (%d bytes)\n", f.Path, f.Size)
-		fmt.Fprintf(w, "  Hypotheses: %s\n", formatHypotheses(f.Hypotheses))
-		if f.Status == scan.StatusIncomplete {
-			fmt.Fprintf(w, "  Status:     %s (%s)\n", f.Status, f.StatusReason)
-		} else {
-			fmt.Fprintf(w, "  Status:     %s\n", f.Status)
+func writeReport(res scan.ScanResult, formatName, outPath string, stdout io.Writer) error {
+	w := stdout
+	if outPath != "" {
+		f, err := os.Create(outPath)
+		if err != nil {
+			return fmt.Errorf("creating %q: %w", outPath, err)
 		}
-		fmt.Fprintf(w, "  Rating:     %s\n", f.Rating)
+		defer f.Close()
+		w = f
 
-		if len(f.Findings) == 0 {
-			fmt.Fprintf(w, "  Findings:   none under current in-scope methods (empty findings do not prove absence of risk)\n")
-		} else {
-			fmt.Fprintf(w, "  Findings (%d):\n", len(f.Findings))
-			for _, finding := range f.Findings {
-				fmt.Fprintf(w, "    - [%s | %s | %s] %s\n", finding.Kind, finding.Rule, finding.Code, finding.Explanation)
-			}
+		if err := renderReport(w, res, formatName); err != nil {
+			return err
 		}
-		fmt.Fprintln(w)
+		return f.Close()
 	}
-
-	if len(res.Skipped) > 0 {
-		fmt.Fprintf(w, "Skipped Entries (%d):\n", len(res.Skipped))
-		for _, s := range res.Skipped {
-			fmt.Fprintf(w, "  - %s: %s\n", s.Path, s.Reason)
-		}
-		fmt.Fprintln(w)
-	}
-
-	fmt.Fprintf(w, "Scan Summary\n")
-	fmt.Fprintf(w, "  Overall Risk Rating: %s\n", res.OverallRating)
-	fmt.Fprintf(w, "  Scanned Files:       %d\n", len(res.Files))
-	fmt.Fprintf(w, "  Skipped Entries:     %d\n", len(res.Skipped))
-	fmt.Fprintf(w, "  Incomplete Analyses: %d\n", res.IncompleteCount)
+	return renderReport(w, res, formatName)
 }
 
-func formatHypotheses(hyps []scan.FormatHypothesis) string {
-	if len(hyps) == 0 {
-		return "none"
+func renderReport(w io.Writer, res scan.ScanResult, formatName string) error {
+	switch formatName {
+	case "json":
+		return report.WriteJSON(w, res)
+	default:
+		return report.WriteText(w, res)
 	}
-	parts := make([]string, len(hyps))
-	for i, h := range hyps {
-		parts[i] = fmt.Sprintf("%s(%s)", h.Format, h.Source)
+}
+
+func exitCodeForResult(res scan.ScanResult) int {
+	if res.OverallRating >= scan.RatingMedium {
+		return exitIndicators
 	}
-	return strings.Join(parts, ", ")
+	if res.IncompleteCount > 0 {
+		return exitIncomplete
+	}
+	return exitOK
 }
