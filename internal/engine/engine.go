@@ -10,6 +10,7 @@ import (
 	"github.com/AsimAJZ/hexhound/internal/format/pdf"
 	"github.com/AsimAJZ/hexhound/internal/format/pe"
 	"github.com/AsimAJZ/hexhound/internal/format/png"
+	"github.com/AsimAJZ/hexhound/internal/format/sevenzip"
 	"github.com/AsimAJZ/hexhound/internal/format/zip"
 	"github.com/AsimAJZ/hexhound/internal/hint"
 	"github.com/AsimAJZ/hexhound/internal/scan"
@@ -164,6 +165,15 @@ func scanFile(path string) scan.FileResult {
 		if oleRes.Status == scan.StatusIncomplete && res.Status != scan.StatusIncomplete {
 			res.Status = scan.StatusIncomplete
 			res.StatusReason = oleRes.StatusReason
+		}
+	}
+
+	if hasHypothesis(res.Hypotheses, scan.Format7Z) {
+		szRes := sevenzip.AnalyzeFile(path)
+		res.Findings = append(res.Findings, szRes.Findings...)
+		if szRes.Status == scan.StatusIncomplete && res.Status != scan.StatusIncomplete {
+			res.Status = scan.StatusIncomplete
+			res.StatusReason = szRes.StatusReason
 		}
 	}
 

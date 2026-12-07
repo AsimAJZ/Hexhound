@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"hash/crc32"
 	"image"
 	"image/color"
 	stdjpeg "image/jpeg"
@@ -18,6 +19,7 @@ import (
 	"github.com/AsimAJZ/hexhound/internal/format/pdf"
 	"github.com/AsimAJZ/hexhound/internal/format/pe"
 	"github.com/AsimAJZ/hexhound/internal/format/png"
+	"github.com/AsimAJZ/hexhound/internal/format/sevenzip"
 	"github.com/AsimAJZ/hexhound/internal/format/zip"
 	"github.com/AsimAJZ/hexhound/internal/hint"
 	"github.com/AsimAJZ/hexhound/internal/scan"
@@ -479,5 +481,65 @@ func TestScanDispatchesOLE2AndDetectsVBAMacro(t *testing.T) {
 	doc := findFileResult(t, res.Files, "invoice.doc")
 	if !hasCode(doc.Findings, ole2.CodeVBAMacro) {
 		t.Fatalf("invoice.doc findings = %+v, want %s", doc.Findings, ole2.CodeVBAMacro)
+	}
+}
+
+func make7zWithRiskyEntryBytes() []byte {
+	const entryName = "../payload.exe"
+
+	var namePayload []byte
+	namePayload = append(namePayload, 0x00) // external = 0
+	for i := 0; i < len(entryName); i++ {
+		namePayload = append(namePayload, entryName[i], 0x00)
+	}
+	namePayload = append(namePayload, 0x00, 0x00)
+
+	nh := []byte{
+		0x01, // nidHeader
+		0x05, // nidFilesInfo
+		0x01, // numFiles = 1
+		0x11, // nidName
+		byte(len(namePayload)),
+	}
+	nh = append(nh, namePayload...)
+	nh = append(nh, 0x00, 0x00) // end FilesInfo, end kHeader
+
+	var startHdr [20]byte
+	binary.LittleEndian.PutUint64(startHdr[0:8], 0)
+	binary.LittleEndian.PutUint64(startHdr[8:16], uint64(len(nh)))
+	binary.LittleEndian.PutUint32(startHdr[16:20], crc32.ChecksumIEEE(nh))
+	startCRC := crc32.ChecksumIEEE(startHdr[:])
+
+	out := make([]byte, 0, 32+len(nh))
+	out = append(out, 0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C, 0x00, 0x04)
+	var crcBuf [4]byte
+	binary.LittleEndian.PutUint32(crcBuf[:], startCRC)
+	out = append(out, crcBuf[:]...)
+	out = append(out, startHdr[:]...)
+	out = append(out, nh...)
+	return out
+}
+
+func TestScanDispatches7zAndDetectsTraversalAndRiskyEntry(t *testing.T) {
+	root := t.TempDir()
+
+	if err := os.WriteFile(filepath.Join(root, "dropper.7z"), make7zWithRiskyEntryBytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Scan(root)
+	if err != nil {
+		t.Fatalf("Scan() error = %v", err)
+	}
+	if res.OverallRating != scan.RatingHigh {
+		t.Fatalf("OverallRating = %s, want high", res.OverallRating)
+	}
+
+	arc := findFileResult(t, res.Files, "dropper.7z")
+	if !hasCode(arc.Findings, sevenzip.CodePathTraversal) {
+		t.Fatalf("dropper.7z findings = %+v, want %s", arc.Findings, sevenzip.CodePathTraversal)
+	}
+	if !hasCode(arc.Findings, sevenzip.CodeRiskyEntry) {
+		t.Fatalf("dropper.7z findings = %+v, want %s", arc.Findings, sevenzip.CodeRiskyEntry)
 	}
 }

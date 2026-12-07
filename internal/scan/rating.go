@@ -69,7 +69,9 @@ func weightForFinding(f Finding) int {
 		"pe.overlay_present",
 		"pdf.encrypted",
 		"pdf.embedded_file",
-		"ole2.encrypted":
+		"ole2.encrypted",
+		"sevenzip.encrypted",
+		"sevenzip.encoded_header":
 		return 35
 	}
 
