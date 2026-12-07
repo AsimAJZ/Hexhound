@@ -71,7 +71,9 @@ func weightForFinding(f Finding) int {
 		"pdf.embedded_file",
 		"ole2.encrypted",
 		"sevenzip.encrypted",
-		"sevenzip.encoded_header":
+		"sevenzip.encoded_header",
+		"elf.overlay_present",
+		"elf.executable_stack":
 		return 35
 	}
 

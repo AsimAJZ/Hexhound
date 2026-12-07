@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/AsimAJZ/hexhound/internal/format/elf"
 	"github.com/AsimAJZ/hexhound/internal/format/jpeg"
 	"github.com/AsimAJZ/hexhound/internal/format/ole2"
 	"github.com/AsimAJZ/hexhound/internal/format/pdf"
@@ -174,6 +175,15 @@ func scanFile(path string) scan.FileResult {
 		if szRes.Status == scan.StatusIncomplete && res.Status != scan.StatusIncomplete {
 			res.Status = scan.StatusIncomplete
 			res.StatusReason = szRes.StatusReason
+		}
+	}
+
+	if hasHypothesis(res.Hypotheses, scan.FormatELF) {
+		elfRes := elf.AnalyzeFile(path)
+		res.Findings = append(res.Findings, elfRes.Findings...)
+		if elfRes.Status == scan.StatusIncomplete && res.Status != scan.StatusIncomplete {
+			res.Status = scan.StatusIncomplete
+			res.StatusReason = elfRes.StatusReason
 		}
 	}
 

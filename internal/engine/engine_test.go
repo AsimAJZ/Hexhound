@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/AsimAJZ/hexhound/internal/format/elf"
 	"github.com/AsimAJZ/hexhound/internal/format/jpeg"
 	"github.com/AsimAJZ/hexhound/internal/format/ole2"
 	"github.com/AsimAJZ/hexhound/internal/format/pdf"
@@ -541,5 +542,62 @@ func TestScanDispatches7zAndDetectsTraversalAndRiskyEntry(t *testing.T) {
 	}
 	if !hasCode(arc.Findings, sevenzip.CodeRiskyEntry) {
 		t.Fatalf("dropper.7z findings = %+v, want %s", arc.Findings, sevenzip.CodeRiskyEntry)
+	}
+}
+
+func makeELFWithRWXSegmentBytes() []byte {
+	// 64-byte ELF64 header + 56-byte PT_LOAD program header + 8-byte payload = 128 bytes.
+	buf := make([]byte, 128)
+
+	// ELF64 LSB header
+	copy(buf[0:4], []byte{0x7F, 'E', 'L', 'F'})
+	buf[4] = 2                                          // ELFCLASS64
+	buf[5] = 1                                          // ELFDATA2LSB
+	buf[6] = 1                                          // EV_CURRENT
+	binary.LittleEndian.PutUint16(buf[16:18], 2)        // ET_EXEC
+	binary.LittleEndian.PutUint16(buf[18:20], 0x3E)     // EM_X86_64
+	binary.LittleEndian.PutUint32(buf[20:24], 1)        // EV_CURRENT
+	binary.LittleEndian.PutUint64(buf[24:32], 0x400078) // e_entry (offset 120)
+	binary.LittleEndian.PutUint64(buf[32:40], 64)       // e_phoff
+	binary.LittleEndian.PutUint16(buf[52:54], 64)       // e_ehsize
+	binary.LittleEndian.PutUint16(buf[54:56], 56)       // e_phentsize
+	binary.LittleEndian.PutUint16(buf[56:58], 1)        // e_phnum
+	binary.LittleEndian.PutUint16(buf[58:60], 64)       // e_shentsize
+
+	// Program Header 0 at offset 64: PT_LOAD with PF_R | PF_W | PF_X (7)
+	ph := buf[64:120]
+	binary.LittleEndian.PutUint32(ph[0:4], 1)          // PT_LOAD
+	binary.LittleEndian.PutUint32(ph[4:8], 7)          // PF_R | PF_W | PF_X
+	binary.LittleEndian.PutUint64(ph[8:16], 0)         // p_offset
+	binary.LittleEndian.PutUint64(ph[16:24], 0x400000) // p_vaddr
+	binary.LittleEndian.PutUint64(ph[24:32], 0x400000) // p_paddr
+	binary.LittleEndian.PutUint64(ph[32:40], 128)      // p_filesz
+	binary.LittleEndian.PutUint64(ph[40:48], 128)      // p_memsz
+	binary.LittleEndian.PutUint64(ph[48:56], 0x1000)   // p_align
+
+	buf[120] = 0x90 // NOP
+	buf[121] = 0xC3 // RET
+	return buf
+}
+
+func TestScanDispatchesELFAndDetectsRWXSegment(t *testing.T) {
+	root := t.TempDir()
+
+	// Extensionless Linux binary detected purely by 7F 45 4C 46 prefix magic.
+	if err := os.WriteFile(filepath.Join(root, "linux_payload"), makeELFWithRWXSegmentBytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Scan(root)
+	if err != nil {
+		t.Fatalf("Scan() error = %v", err)
+	}
+	if res.OverallRating != scan.RatingHigh {
+		t.Fatalf("OverallRating = %s, want high", res.OverallRating)
+	}
+
+	bin := findFileResult(t, res.Files, "linux_payload")
+	if !hasCode(bin.Findings, elf.CodeSegmentRWX) {
+		t.Fatalf("linux_payload findings = %+v, want %s", bin.Findings, elf.CodeSegmentRWX)
 	}
 }

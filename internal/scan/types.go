@@ -94,6 +94,7 @@ const (
 	FormatPE   FormatID = "pe"
 	FormatOLE2 FormatID = "ole2"
 	Format7Z   FormatID = "7z"
+	FormatELF  FormatID = "elf"
 )
 
 // HypothesisSource is how a format hypothesis was produced.
