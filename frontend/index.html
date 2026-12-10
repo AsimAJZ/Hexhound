@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HexHound — Static Security Scanner</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Toolbar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo-badge">
+          <img src="/logo.png" alt="HexHound Logo" />
+        </div>
+        <div class="brand-text">
+          <div class="brand-title">HEXHOUND</div>
+          <div class="brand-subtitle">STATIC SECURITY SCANNER v0.1.0</div>
+        </div>
+      </div>
+
+      <div class="toolbar-divider"></div>
+
+      <div class="target-bar" title="Active scan target">
+        <span class="target-icon" aria-hidden="true">📁</span>
+        <span id="target-path" class="target-path placeholder">Select a folder or file to scan…</span>
+      </div>
+
+      <div class="toolbar-actions">
+        <button id="btn-scan-folder" class="btn btn-primary" type="button">Scan Folder</button>
+        <button id="btn-scan-file" class="btn btn-secondary" type="button">Scan File</button>
+      </div>
+    </header>
+
+    <!-- Summary KPI Strip -->
+    <section class="kpi-strip" aria-label="Scan Summary">
+      <div class="kpi-card kpi-overall">
+        <div class="kpi-header">
+          <span class="kpi-label">OVERALL RATING</span>
+          <button id="btn-rating-help" class="help-btn" type="button" title="What do Low, Medium, High, and Incomplete mean?" aria-label="Rating guide">?</button>
+        </div>
+        <div class="kpi-overall-body">
+          <span id="kpi-overall-badge" class="rating-pill rating-neutral">READY</span>
+        </div>
+      </div>
+
+      <button class="kpi-card kpi-clickable active-filter" data-filter="all" type="button">
+        <span class="kpi-label">SCANNED FILES</span>
+        <span id="kpi-total" class="kpi-value">0</span>
+      </button>
+
+      <button class="kpi-card kpi-clickable" data-filter="high" type="button">
+        <span class="kpi-label">HIGH</span>
+        <span id="kpi-high" class="kpi-value muted-zero">0</span>
+      </button>
+
+      <button class="kpi-card kpi-clickable" data-filter="medium" type="button">
+        <span class="kpi-label">MEDIUM</span>
+        <span id="kpi-medium" class="kpi-value muted-zero">0</span>
+      </button>
+
+      <button class="kpi-card kpi-clickable" data-filter="low" type="button">
+        <span class="kpi-label">LOW</span>
+        <span id="kpi-low" class="kpi-value muted-zero">0</span>
+      </button>
+
+      <button class="kpi-card kpi-clickable" data-filter="skipped" type="button">
+        <span class="kpi-label">SKIPPED</span>
+        <span id="kpi-skipped" class="kpi-value muted-zero">0</span>
+      </button>
+
+      <button class="kpi-card kpi-clickable" data-filter="incomplete" type="button">
+        <span class="kpi-label">INCOMPLETE</span>
+        <span id="kpi-incomplete" class="kpi-value muted-zero">0</span>
+      </button>
+
+      <div class="kpi-card">
+        <span class="kpi-label">DURATION</span>
+        <span id="kpi-duration" class="kpi-value accent-blue">—</span>
+      </div>
+    </section>
+
+    <!-- Main Split-Pane Workspace -->
+    <main class="workspace">
+      <!-- Left Pane: File Table -->
+      <section class="panel table-panel">
+        <div class="panel-header">
+          <span id="left-panel-title" class="panel-title">SCANNED FILES (0)</span>
+          <div class="panel-header-right">
+            <span id="active-filter-chip" class="filter-chip hidden"></span>
+          </div>
+        </div>
+
+        <div class="search-wrap">
+          <input
+            id="search-input"
+            class="search-input"
+            type="text"
+            placeholder="Search scanned files, formats, or finding codes..."
+            autocomplete="off"
+          />
+        </div>
+
+        <div class="table-scroll">
+          <table class="file-table" id="file-table">
+            <thead>
+              <tr>
+                <th class="col-path">FILE PATH</th>
+                <th class="col-hyps">FORMAT HYPOTHESES</th>
+                <th class="col-rating">
+                  <button id="sort-rating-btn" class="sort-btn" type="button" title="Click to sort by rating (High → Medium → Low)">
+                    RATING <span id="sort-rating-indicator" class="sort-arrow">⇅</span>
+                  </button>
+                </th>
+                <th class="col-findings">FINDINGS</th>
+              </tr>
+            </thead>
+            <tbody id="file-tbody">
+              <tr class="empty-row">
+                <td colspan="4">
+                  <div class="empty-state">
+                    <p class="empty-title">No scan loaded yet</p>
+                    <p class="empty-sub">Choose a folder or file above to run a static risk scan, or load a sample scan to preview all risk levels.</p>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Right Pane: Finding Inspector -->
+      <aside class="panel inspector-panel">
+        <div class="panel-header">
+          <span class="panel-title">FINDING INSPECTOR</span>
+        </div>
+        <div id="inspector-body" class="inspector-body">
+          <div class="empty-state">
+            <p class="empty-title">Select a file to inspect</p>
+            <p class="empty-sub">Click any row on the left to view its detected format hypotheses, analysis status, and static findings.</p>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Footer Status Bar -->
+    <footer class="statusbar">
+      <div id="status-text" class="status-left">Ready • HexHound Engine v0.1.0</div>
+      <div class="status-right">
+        <button id="btn-footer-guide" class="link-btn" type="button">Rating Guide</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Rating Guide Modal -->
+  <div id="guide-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="guide-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="guide-title">Understanding HexHound Ratings</h2>
+        <button id="btn-close-guide" class="icon-close-btn" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-intro">
+          HexHound is a static structural risk scanner—not an antivirus. Ratings summarize detected format anomalies and policy indicators, never proof that a file is safe or malicious.
+        </p>
+
+        <div class="guide-list">
+          <div class="guide-item">
+            <span class="rating-pill rating-low">LOW</span>
+            <p>No elevated risk indicators were triggered under HexHound's static checks (may still include informational indicators such as image metadata URLs). <strong>Does not prove a file is safe or free of threats.</strong></p>
+          </div>
+          <div class="guide-item">
+            <span class="rating-pill rating-medium">MEDIUM</span>
+            <p>One moderate structural or policy indicator was detected (such as an encrypted archive/PDF, appended binary overlay, or executable stack) that warrants closer review.</p>
+          </div>
+          <div class="guide-item">
+            <span class="rating-pill rating-high">HIGH</span>
+            <p>Strong risk indicators, format-specification violations, policy-cap hits, or multiple combined moderate indicators were detected (such as RWX executable segments, high-entropy packed sections, or active script/macro payloads).</p>
+          </div>
+          <div class="guide-item">
+            <span class="status-pill status-incomplete">INCOMPLETE</span>
+            <p><strong>Status, not a rating:</strong> Analysis stopped early due to an unreadable file or a HexHound resource/safety cap—results for that file are partial.</p>
+          </div>
+        </div>
+
+        <div class="scope-box">
+          <div class="scope-title">In-Scope Static Analyzers (8 Formats)</div>
+          <p class="scope-text">
+            Hint layer (extension + prefix magic) • PNG (Adam7 & metadata URLs) • JPEG (markers, SOF/SOS & metadata URLs) • ZIP (EOCD/CD/LFH, OOXML & JAR) • PE (headers, sections, entropy & overlays) • PDF (framing/xref & active-content keywords) • OLE2/CFB (FAT/directory & Office macros) • 7-Zip (CRCs, NextHeader, bomb ratios) • ELF (headers, segments/sections, entropy & overlays)
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
